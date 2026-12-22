@@ -24,6 +24,7 @@ jobs:
           set -euo pipefail
           if [[ -z "$BASE" || "$BASE" =~ ^0+$ ]]; then BASE=$(git rev-parse --verify HEAD^ 2>/dev/null || git rev-parse HEAD); fi
           git diff --check "$BASE" HEAD
+          python3 .github/quality/review.py "$BASE"
           echo "QUALITY_BASE=$BASE" >> "$GITHUB_ENV"
           ruby -ryaml -e 'ARGV.each { |p| doc=YAML.load_file(p, aliases: true); abort("Missing jobs in #{p}") unless doc.is_a?(Hash) && doc["jobs"].is_a?(Hash) }' .github/workflows/*.y*ml
       - name: "Install audio decoder"
@@ -57,9 +58,12 @@ jobs:
                   continue
               if not 0 < p.stat().st_size < 100 * 1024 * 1024:
                   raise SystemExit(f"Invalid media size: {p}")
-              subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-xerror", "-i", str(p), "-map", "0:a:0", "-t", "1", "-f", "null", "-"], check=True)
+              duration = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(p)])
+              if not float(duration) > 0:
+                  raise SystemExit(f"Empty track: {p}")
+              subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-xerror", "-i", str(p), "-map", "0:a:0", "-f", "null", "-"], check=True)
           removed = [str(p) for p in tracked(os.environ["QUALITY_BASE"]) - files if p.suffix.lower() in media]
           if removed:
-              print("::warning::Check links before removing published files:", len(removed))
+              raise SystemExit("Restore published paths or retain backward-compatible copies: " + ", ".join(sorted(removed)))
           print("Checked", len(files), "paths and", sum(p.suffix.lower() in media for p in files), "media files")
           PY
